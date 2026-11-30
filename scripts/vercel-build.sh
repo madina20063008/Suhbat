@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Suhbat website on Vercel.
+# Builds the Suhbat website on Vercel (after scripts/vercel-install.sh).
 set -euo pipefail
 
 if [ -z "${SUHBAT_API:-}" ]; then
@@ -8,7 +8,7 @@ if [ -z "${SUHBAT_API:-}" ]; then
   exit 1
 fi
 
-. "$HOME/.cargo/env"
+. "$PWD/.vercel-tools/env"
 cd frontend
 echo "Building the website for server ${SUHBAT_API}…"
 trunk build --release
