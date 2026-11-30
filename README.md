@@ -1,56 +1,122 @@
 # Suhbat
 
-**Fast, secure and simple messaging — built entirely in Rust.**
+**Fast, secure and simple real-time messaging — built entirely in Rust.**
 *Tez, xavfsiz va qulay muloqot.*
 
-Suhbat ("conversation" in Uzbek) is a real-time chat web app. The frontend is written in Rust with [Leptos](https://leptos.dev) and compiled to WebAssembly, so it runs in any browser without JavaScript frameworks.
+Suhbat ("conversation" in Uzbek) is a full-stack messenger. The browser app is written in Rust with [Leptos](https://leptos.dev) and compiled to WebAssembly; the server is Rust with [axum](https://github.com/tokio-rs/axum), WebSockets and SQLite. Both sides share one crate of types, so their JSON can never drift apart.
 
-## Features (so far)
+## Features
 
-- 📱 **Phone-number login** with an SMS confirmation code (simulated for now; code `123456`)
-- 🇺🇿 **Three languages:** Uzbek (Latin), Uzbek (Cyrillic) and Russian, switchable at any time and remembered between visits
-- ✅ **Smart phone input:** formats as you type (`90 123 45 67`), accepts pasted `+998…` numbers, checks operator codes
-- ⏱️ **Resend countdown** before a new code can be requested
-- 🌙 **Automatic dark mode** and a mobile-first layout
-- ♿ **Accessibility:** proper labels, `aria` attributes, keyboard focus and `<html lang>` updates
-- 💬 **Messenger UI:** chat list with search, unread badges and online status; chat window with message bubbles, sent ✓ / read ✓✓ ticks and a "typing…" indicator
-- 🤖 **Simulated replies** (until the backend exists): your message gets read, the other person "types", then answers
-- 📲 **Responsive layout:** list and chat side by side on desktop, one at a time with a back button on phones
-- 🧪 **Unit tests** for phone validation, translations and chat logic
+**Messaging**
+- 💬 **Real-time chat over WebSockets:** messages appear instantly on the other side, no refresh
+- ✓✓ **Read receipts**, live **"typing…"** indicator and **online / offline** status
+- ➕ **Start a chat** with any registered user by phone number
+- 🔍 Search chats by name or number; unread counters; chats sorted by latest activity
+- 🔄 **Automatic reconnect** with back-off, and catch-up on anything missed while offline
+- 🖥️ Multiple tabs/devices per user stay in sync
+
+**Login and accounts**
+- 📱 **Phone number + one-time code**, as used by Uzbek services; new users choose a display name
+- 🔐 Session tokens, kept across page reloads
+
+**For users in Uzbekistan**
+- 🇺🇿 **Uzbek (Latin), Uzbek (Cyrillic) and Russian**, switchable at any time
+- 📲 Mobile-first responsive layout, dark mode, small WebAssembly bundle for slow connections
+- ♿ Accessible: labels, `aria` attributes, keyboard focus, `<html lang>` updates
+
+## Security
+
+| Threat | Protection |
+| --- | --- |
+| Guessing login codes | Random 6-digit codes, 5-minute expiry, 5 wrong attempts burn the code, single use, constant-time comparison |
+| SMS flooding | One code per number per minute |
+| Stolen database | Only SHA-256 hashes of session tokens are stored |
+| Token leaking in logs | WebSocket token is sent inside the socket, not in the URL |
+| Reading other people's chats | Every chat request checks membership; outsiders get "not found" |
+| SQL injection | All queries use bound parameters |
+| XSS | Message text is rendered as text, never as HTML |
+| Message flooding | Per-connection rate limit; size limits on messages and frames |
+| Internal errors | Details go to the server log only; clients get a short error code |
+
+## Architecture
+
+```
+┌──────────── Browser (Rust → WebAssembly) ────────────┐
+│  Leptos UI  ──HTTP──▶  /api/…   (login, chats, history)│
+│             ◀──WS──▶  /ws      (live events)          │
+└───────────────────────────┬──────────────────────────┘
+                            │  JSON types from `shared`
+┌───────────────────────────▼──────────────────────────┐
+│  axum server                                          │
+│   api.rs   HTTP endpoints + auth          codes.rs    │
+│   ws.rs    WebSocket protocol             hub.rs      │
+│   db.rs    SQLite (users, sessions, chats, messages)  │
+└───────────────────────────────────────────────────────┘
+```
+
+```
+shared/     Types and validation used by both sides (+ tests)
+  lib.rs      Data types, HTTP bodies, WebSocket protocol
+  phone.rs    Uzbek phone number cleaning, formatting, validation
+backend/    The server
+  main.rs     Startup, configuration, routing, static files
+  api.rs      HTTP endpoints, errors, Bearer-token auth
+  ws.rs       WebSocket: auth handshake, send / typing / read events
+  hub.rs      Who is connected; delivers events to every open tab (+ tests)
+  codes.rs    One-time login codes with expiry and attempt limits (+ tests)
+  db.rs       SQLite storage (+ tests)
+frontend/   The browser app
+  main.rs       App shell, session restore, language switcher
+  login.rs      Phone → code → name screens
+  messenger.rs  Chat list, chat window, WebSocket connection
+  chat.rs       Client-side chat state and event handling (+ tests)
+  api.rs        HTTP client and saved token
+  i18n.rs       Translations (+ tests)
+```
+
+## Run it locally
+
+One-time setup:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install trunk --locked
+```
+
+Start the server (terminal 1):
+
+```bash
+cargo run -p backend
+```
+
+Start the frontend with live reload (terminal 2), then open http://localhost:8080:
+
+```bash
+cd frontend && trunk serve
+```
+
+To try a conversation, log in with two different numbers in two browsers (or a normal and a private window). There is no SMS gateway yet, so in **demo mode** the login code is shown on screen and printed in the server log.
+
+Run all tests:
+
+```bash
+cargo test --workspace
+```
+
+### Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SUHBAT_ADDR` | `127.0.0.1:3000` | Address the server listens on |
+| `SUHBAT_DB` | `suhbat.db` | SQLite database file |
+| `SUHBAT_STATIC` | `frontend/dist` | Built frontend to serve (`trunk build --release`) |
+| `SUHBAT_DEMO` | `1` | Set to `0` to stop returning login codes to the client |
 
 ## Roadmap
 
 - [x] Step 1 — Multilingual phone login
 - [x] Step 2 — Chat list and chat window
-- [ ] Step 3 — Rust backend (axum) with real-time WebSocket messages
-- [ ] Step 4 — Groups, online status, "typing…" indicator
+- [x] Step 3 — Rust backend with real-time WebSocket messaging
+- [ ] Step 4 — Group chats
 - [ ] Step 5 — Images and files
 - [ ] Step 6 — Deploy with a live demo link
-
-## Run it locally
-
-```bash
-# one-time setup
-rustup target add wasm32-unknown-unknown
-cargo install trunk --locked
-
-# start the dev server at http://localhost:8080
-trunk serve
-
-# run the tests
-cargo test
-```
-
-## Project structure
-
-```
-src/
-  main.rs       App and language switcher
-  login.rs      Two-step login (phone → SMS code)
-  messenger.rs  Chat list, chat window, message sending
-  chat.rs       Chat data model and logic (+ tests)
-  phone.rs      Uzbek phone number cleaning, formatting, validation (+ tests)
-  i18n.rs       Translations for uz-Latn, uz-Cyrl and ru (+ tests)
-index.html  Page shell used by Trunk
-style.css   Mobile-first styles with dark mode
-```
