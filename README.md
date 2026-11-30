@@ -3,6 +3,8 @@
 **Fast, secure and simple real-time messaging — built entirely in Rust.**
 *Tez, xavfsiz va qulay muloqot.*
 
+**🌐 Live demo: [suhbat-6mgn.vercel.app](https://suhbat-6mgn.vercel.app/)**: log in with any Uzbek mobile number; in demo mode the code is shown on screen. Open it in two browsers with two numbers to chat with yourself. The free server sleeps when idle, so the first login can take about a minute.
+
 Suhbat ("conversation" in Uzbek) is a full-stack messenger. The browser app is written in Rust with [Leptos](https://leptos.dev) and compiled to WebAssembly; the server is Rust with [axum](https://github.com/tokio-rs/axum), WebSockets and SQLite. Both sides share one crate of types, so their JSON can never drift apart.
 
 ## Features
@@ -133,4 +135,4 @@ On Render's free plan the server sleeps after 15 minutes without visitors (the f
 - [x] Step 3 — Rust backend with real-time WebSocket messaging
 - [ ] Step 4 — Group chats
 - [ ] Step 5 — Images and files
-- [ ] Step 6 — Deploy with a live demo link
+- [x] Step 6 — Deploy with a live demo link (Vercel + Render)
