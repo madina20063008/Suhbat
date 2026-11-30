@@ -30,7 +30,8 @@ fi
 
 if [ ! -x "$TOOLS/bin/trunk" ]; then
   echo "Installing Trunk ${TRUNK_VERSION}…"
-  curl -sSfL "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-gnu.tar.gz" \
+  # The musl build is statically linked, so it runs on Vercel's older glibc.
+  curl -sSfL "https://github.com/trunk-rs/trunk/releases/download/v${TRUNK_VERSION}/trunk-x86_64-unknown-linux-musl.tar.gz" \
     | tar -xz -C "$TOOLS/bin"
 fi
 
