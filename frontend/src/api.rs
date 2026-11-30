@@ -10,6 +10,18 @@ use shared::{
 
 const TOKEN_KEY: &str = "suhbat.token";
 
+/// Server address, set at build time when the site and the server are hosted
+/// separately, e.g. `SUHBAT_API=https://suhbat-api.onrender.com trunk build`.
+/// Empty means "same address as the website" (local development).
+const API_BASE: &str = match option_env!("SUHBAT_API") {
+    Some(url) => url,
+    None => "",
+};
+
+fn url(path: &str) -> String {
+    format!("{}{path}", API_BASE.trim_end_matches('/'))
+}
+
 /// Why a request failed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fail {
@@ -43,8 +55,13 @@ pub fn clear_token() {
     }
 }
 
-/// ws:// or wss:// address of the server, matching how the page was loaded.
+/// ws:// or wss:// address of the server.
 pub fn ws_url() -> String {
+    if !API_BASE.is_empty() {
+        let base = API_BASE.trim_end_matches('/');
+        let base = base.replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
+        return format!("{base}/ws");
+    }
     let loc = web_sys::window().map(|w| w.location());
     let host = loc.as_ref().and_then(|l| l.host().ok()).unwrap_or_default();
     let secure = loc.and_then(|l| l.protocol().ok()).as_deref() == Some("https:");
@@ -77,34 +94,34 @@ async fn send_json<B: Serialize, T: DeserializeOwned>(req: RequestBuilder, body:
 // ── Endpoints ──
 
 pub async fn request_code(phone: &str) -> ApiResult<RequestCodeResponse> {
-    send_json(Request::post("/api/auth/request-code"), &RequestCode { phone: phone.into() }).await
+    send_json(Request::post(&url("/api/auth/request-code")), &RequestCode { phone: phone.into() }).await
 }
 
 pub async fn verify(phone: &str, code: &str) -> ApiResult<VerifyResponse> {
-    send_json(Request::post("/api/auth/verify"), &VerifyCode { phone: phone.into(), code: code.into() })
+    send_json(Request::post(&url("/api/auth/verify")), &VerifyCode { phone: phone.into(), code: code.into() })
         .await
 }
 
 pub async fn logout(token: &str) {
-    let _ = authed(Request::post("/api/auth/logout"), token).send().await;
+    let _ = authed(Request::post(&url("/api/auth/logout")), token).send().await;
 }
 
 pub async fn me(token: &str) -> ApiResult<User> {
-    read(authed(Request::get("/api/me"), token).send().await).await
+    read(authed(Request::get(&url("/api/me")), token).send().await).await
 }
 
 pub async fn set_name(token: &str, name: &str) -> ApiResult<User> {
-    send_json(authed(Request::put("/api/me"), token), &UpdateProfile { name: name.into() }).await
+    send_json(authed(Request::put(&url("/api/me")), token), &UpdateProfile { name: name.into() }).await
 }
 
 pub async fn chats(token: &str) -> ApiResult<Vec<ChatSummary>> {
-    read(authed(Request::get("/api/chats"), token).send().await).await
+    read(authed(Request::get(&url("/api/chats")), token).send().await).await
 }
 
 pub async fn messages(token: &str, chat_id: i64) -> ApiResult<Vec<Message>> {
-    read(authed(Request::get(&format!("/api/chats/{chat_id}/messages")), token).send().await).await
+    read(authed(Request::get(&url(&format!("/api/chats/{chat_id}/messages"))), token).send().await).await
 }
 
 pub async fn start_chat(token: &str, phone: &str) -> ApiResult<ChatSummary> {
-    send_json(authed(Request::post("/api/chats"), token), &StartChat { phone: phone.into() }).await
+    send_json(authed(Request::post(&url("/api/chats")), token), &StartChat { phone: phone.into() }).await
 }

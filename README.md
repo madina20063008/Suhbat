@@ -112,6 +112,20 @@ cargo test --workspace
 | `SUHBAT_STATIC` | `frontend/dist` | Built frontend to serve (`trunk build --release`) |
 | `SUHBAT_DEMO` | `1` | Set to `0` to stop returning login codes to the client |
 
+## Deployment
+
+The website and the server are hosted separately:
+
+| Part | Host | Config |
+| --- | --- | --- |
+| Website (static WebAssembly) | Vercel | `vercel.json`, `scripts/vercel-*.sh` |
+| Server (WebSockets + SQLite) | Render | `Dockerfile`, `render.yaml` |
+
+1. **Render:** New → Blueprint → pick this repository. Render builds the `Dockerfile` and gives the server an address such as `https://suhbat-api.onrender.com`.
+2. **Vercel:** import this repository and add the environment variable `SUHBAT_API` with that address. The build script installs Rust and Trunk, then builds the site with the server address baked in.
+
+On Render's free plan the server sleeps after 15 minutes without visitors (the first request then takes about a minute), and the database starts empty after each restart.
+
 ## Roadmap
 
 - [x] Step 1 — Multilingual phone login

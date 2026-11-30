@@ -1,0 +1,13 @@
+# Render Blueprint for the Suhbat server.
+services:
+  - type: web
+    name: suhbat-api
+    runtime: docker
+    plan: free
+    region: frankfurt # closest Render region to Uzbekistan
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: SUHBAT_DEMO
+        value: "1"
