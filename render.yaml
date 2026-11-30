@@ -8,6 +8,15 @@ services:
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     autoDeploy: true
+    # Only rebuild (and restart) the server when server code changes, not for
+    # README or website edits. A restart clears login codes and the free database.
+    buildFilter:
+      paths:
+        - backend/**
+        - shared/**
+        - Cargo.toml
+        - Cargo.lock
+        - Dockerfile
     envVars:
       - key: SUHBAT_DEMO
         value: "1"
