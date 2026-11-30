@@ -1,0 +1,17 @@
+[package]
+name = "suhbat"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+console_error_panic_hook = "0.1.7"
+js-sys = "0.3.107"
+leptos = { version = "0.8.23", features = ["csr"] }
+web-sys = { version = "0.3.107", features = ["Window", "Document", "Element", "Storage"] }
+
+# Small, fast WebAssembly for slow mobile connections
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
