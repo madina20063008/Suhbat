@@ -3,14 +3,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router, routing};
+use serde::Deserialize;
 use shared::{
     ApiError, ChatSummary, ErrorCode, Message, RESEND_SECONDS, RequestCode, RequestCodeResponse,
-    StartChat, UpdateProfile, User, VerifyCode, VerifyResponse, phone,
+    ServerMsg, StartChat, UpdateProfile, User, VerifyCode, VerifyResponse, phone,
 };
 
 use crate::codes::CodeStore;
@@ -102,6 +103,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/auth/logout", routing::post(logout))
         .route("/api/me", routing::get(me).put(update_me))
         .route("/api/chats", routing::get(list_chats).post(start_chat))
+        .route("/api/chats/{id}", routing::delete(delete_chat))
         .route("/api/chats/{id}/messages", routing::get(chat_messages))
 }
 
@@ -174,7 +176,35 @@ async fn chat_messages(
     // Only members may read a chat. Strangers get "not found", which
     // doesn't even reveal that the chat exists.
     st.db.chat_peer(chat_id, auth.row.id)?.ok_or(AppError::new(ErrorCode::NotFound))?;
-    Ok(Json(st.db.messages(chat_id, 500)?))
+    Ok(Json(st.db.messages(chat_id, auth.row.id, 500)?))
+}
+
+#[derive(Deserialize)]
+struct DeleteChatQuery {
+    /// false: only hide it for me. true: delete it for both people.
+    #[serde(default)]
+    for_everyone: bool,
+}
+
+async fn delete_chat(
+    State(st): State<AppState>,
+    auth: AuthUser,
+    Path(chat_id): Path<i64>,
+    Query(q): Query<DeleteChatQuery>,
+) -> Result<StatusCode, AppError> {
+    let me = auth.row.id;
+    let peer = st.db.chat_peer(chat_id, me)?.ok_or(AppError::new(ErrorCode::NotFound))?;
+    let event = ServerMsg::ChatDeleted { chat_id };
+    if q.for_everyone {
+        st.db.delete_chat(chat_id)?;
+        st.hub.send_all(&[me, peer], &event);
+    } else {
+        st.db.clear_for_user(chat_id, me)?;
+        // Only my other tabs need to know.
+        st.hub.send(me, &event);
+    }
+    tracing::info!("user {me} deleted chat {chat_id} (for everyone: {})", q.for_everyone);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn start_chat(

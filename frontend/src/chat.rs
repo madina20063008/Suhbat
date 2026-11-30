@@ -127,6 +127,11 @@ pub fn set_presence(chats: &mut [Chat], user_id: i64, online: bool) {
     }
 }
 
+/// Removes a deleted chat from the list.
+pub fn remove_chat(chats: &mut Vec<Chat>, id: i64) {
+    chats.retain(|c| c.id != id);
+}
+
 pub fn open(chats: &mut [Chat], id: i64) {
     if let Some(c) = find(chats, id) {
         c.unread = 0;
@@ -248,5 +253,15 @@ mod tests {
         };
         add_chat(&mut chats, again);
         assert_eq!(chats.len(), 2);
+    }
+
+    #[test]
+    fn removing_a_chat() {
+        let mut chats = sample();
+        remove_chat(&mut chats, 10);
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].id, 20);
+        remove_chat(&mut chats, 999);
+        assert_eq!(chats.len(), 1);
     }
 }

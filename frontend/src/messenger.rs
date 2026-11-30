@@ -74,6 +74,17 @@ impl Store {
         });
     }
 
+    /// Drops a deleted chat from the list and closes it if it was open.
+    fn remove_chat(self, id: i64) {
+        self.chats.try_update(|cs| chat::remove_chat(cs, id));
+        if self.selected.try_get_untracked().flatten() == Some(id) {
+            self.selected.try_set(None);
+        }
+        self.typing.try_update(|t| {
+            t.remove(&id);
+        });
+    }
+
     fn select(self, id: i64) {
         self.selected.set(Some(id));
         self.chats.update(|cs| chat::open(cs, id));
@@ -119,6 +130,7 @@ impl Store {
             ServerMsg::Presence { user_id, online } => {
                 self.chats.update(|cs| chat::set_presence(cs, user_id, online));
             }
+            ServerMsg::ChatDeleted { chat_id } => self.remove_chat(chat_id),
             ServerMsg::Error { code: shared::ErrorCode::Unauthorized } => self.logout.run(()),
             ServerMsg::Error { code } => {
                 leptos::logging::warn!("server error: {code:?}");
@@ -491,6 +503,9 @@ fn ChatView(id: i64) -> impl IntoView {
         }
     });
 
+    let confirm_delete = RwSignal::new(false);
+    let dialog_name = name.clone();
+
     let draft = RwSignal::new(String::new());
     let last_typing_sent = StoredValue::new(0.0f64);
     let list_ref = NodeRef::<leptos::html::Div>::new();
@@ -557,7 +572,34 @@ fn ChatView(id: i64) -> impl IntoView {
                         }}
                     </div>
                 </div>
+                <button
+                    class="icon-btn del-btn"
+                    title=move || t().delete_chat
+                    aria-label=move || t().delete_chat
+                    on:click=move |_| confirm_delete.set(true)
+                >
+                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+                        stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 6h18" />
+                        <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                        <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                        <path d="M10 11v6M14 11v6" />
+                    </svg>
+                </button>
             </header>
+            {move || {
+                confirm_delete
+                    .get()
+                    .then(|| {
+                        view! {
+                            <DeleteDialog
+                                id=id
+                                name=dialog_name.clone()
+                                on_close=move |_| confirm_delete.set(false)
+                            />
+                        }
+                    })
+            }}
 
             <div class="messages" node_ref=list_ref role="log" aria-live="polite">
                 {move || {
@@ -630,6 +672,89 @@ fn ChatView(id: i64) -> impl IntoView {
                     "➤"
                 </button>
             </form>
+        </div>
+    }
+}
+
+/// Asks before deleting a chat, with the option to delete it for the other person too.
+#[component]
+fn DeleteDialog(id: i64, name: String, #[prop(into)] on_close: Callback<()>) -> impl IntoView {
+    let store = expect_context::<Store>();
+    let lang = expect_context::<RwSignal<Lang>>();
+    let t = move || tr(lang.get());
+    let for_both = RwSignal::new(false);
+    let busy = RwSignal::new(false);
+    let failed = RwSignal::new(false);
+    let cancel_ref = NodeRef::<leptos::html::Button>::new();
+    Effect::new(move |_| {
+        if let Some(el) = cancel_ref.get() {
+            let _ = el.focus();
+        }
+    });
+
+    let delete = move |_| {
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        failed.set(false);
+        let everyone = for_both.get_untracked();
+        spawn_local(async move {
+            let Some(token) = store.token.try_get_value() else { return };
+            let result = api::delete_chat(&token, id, everyone).await;
+            busy.try_set(false);
+            match result {
+                Ok(()) => store.remove_chat(id),
+                Err(api::Fail::Api(shared::ErrorCode::Unauthorized)) => store.logout.run(()),
+                Err(_) => {
+                    failed.try_set(true);
+                }
+            }
+        });
+    };
+
+    let name_for_option = name.clone();
+    view! {
+        <div class="overlay" on:click=move |_| on_close.run(())>
+            <div
+                class="dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="delete-title"
+                on:click=|ev| ev.stop_propagation()
+                on:keydown=move |ev| {
+                    if ev.key() == "Escape" {
+                        on_close.run(());
+                    }
+                }
+            >
+                <h2 id="delete-title">{move || t().delete_chat}</h2>
+                <p class="muted">{move || (t().delete_confirm)(&name)}</p>
+                <label class="check" for="delete-both">
+                    <input
+                        id="delete-both"
+                        type="checkbox"
+                        aria-labelledby="delete-both-label"
+                        prop:checked=move || for_both.get()
+                        on:change=move |ev| for_both.set(event_target_checked(&ev))
+                    />
+                    <span id="delete-both-label">{move || (t().delete_for_both)(&name_for_option)}</span>
+                </label>
+                {move || failed.get().then(|| view! { <p class="error" role="alert">{move || t().network_error}</p> })}
+                <div class="dialog-actions">
+                    <button
+                        type="button"
+                        class="btn secondary small-btn"
+                        node_ref=cancel_ref
+                        on:click=move |_| on_close.run(())
+                    >
+                        {move || t().cancel}
+                    </button>
+                    <button type="button" class="btn danger small-btn" disabled=move || busy.get() on:click=delete>
+                        {move || if busy.get() { t().loading } else { t().delete }}
+                    </button>
+                </div>
+            </div>
         </div>
     }
 }

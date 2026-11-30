@@ -125,3 +125,16 @@ pub async fn messages(token: &str, chat_id: i64) -> ApiResult<Vec<Message>> {
 pub async fn start_chat(token: &str, phone: &str) -> ApiResult<ChatSummary> {
     send_json(authed(Request::post(&url("/api/chats")), token), &StartChat { phone: phone.into() }).await
 }
+
+/// Deletes a chat: only for me, or for both people.
+pub async fn delete_chat(token: &str, chat_id: i64, for_everyone: bool) -> ApiResult<()> {
+    let path = format!("/api/chats/{chat_id}?for_everyone={for_everyone}");
+    let resp = authed(Request::delete(&url(&path)), token).send().await.map_err(|_| Fail::Network)?;
+    if resp.ok() {
+        return Ok(());
+    }
+    match resp.json::<ApiError>().await {
+        Ok(e) => Err(Fail::Api(e.code)),
+        Err(_) => Err(Fail::Network),
+    }
+}

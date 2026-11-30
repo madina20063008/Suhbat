@@ -126,6 +126,8 @@ pub enum ServerMsg {
     Typing { chat_id: i64, user_id: i64 },
     Read { chat_id: i64, reader_id: i64, up_to: i64 },
     Presence { user_id: i64, online: bool },
+    /// The chat was deleted (for everyone, or by me in another tab).
+    ChatDeleted { chat_id: i64 },
     Error { code: ErrorCode },
 }
 

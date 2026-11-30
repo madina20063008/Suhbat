@@ -520,3 +520,33 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary); o
 .text-input:focus { border-color: var(--primary); }
 
 .center-note { margin: auto; text-align: center; padding: 24px; }
+
+/* Deleting chats */
+.del-btn { margin-left: auto; }
+.del-btn:hover { color: var(--error); }
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(0 0 0 / 0.5);
+}
+.dialog {
+  width: 100%;
+  max-width: 380px;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.3);
+}
+.dialog h2 { margin: 0 0 8px; font-size: 18px; }
+.dialog .muted { margin: 0; }
+.check { display: flex; align-items: center; gap: 10px; margin: 16px 0 0; cursor: pointer; }
+.check input { width: 18px; height: 18px; accent-color: var(--error); }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.btn.danger { background: var(--error); color: #fff; }
+.btn.danger:hover:not(:disabled) { background: var(--error); filter: brightness(0.9); }

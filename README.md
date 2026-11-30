@@ -13,6 +13,7 @@ Suhbat ("conversation" in Uzbek) is a full-stack messenger. The browser app is w
 - 💬 **Real-time chat over WebSockets:** messages appear instantly on the other side, no refresh
 - ✓✓ **Read receipts**, live **"typing…"** indicator and **online / offline** status
 - ➕ **Start a chat** with any registered user by phone number
+- 🗑️ **Delete a chat** just for yourself (it comes back, empty, if a new message arrives) or for both people, live on both screens
 - 🔍 Search chats by name or number; unread counters; chats sorted by latest activity
 - 🔄 **Automatic reconnect** with back-off, and catch-up on anything missed while offline
 - 🖥️ Multiple tabs/devices per user stay in sync

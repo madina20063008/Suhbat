@@ -104,6 +104,10 @@ pub struct Texts {
     pub connecting: &'static str,
     pub loading: &'static str,
     pub no_messages: &'static str,
+    pub delete_chat: &'static str,
+    pub delete: &'static str,
+    pub delete_confirm: fn(&str) -> String,
+    pub delete_for_both: fn(&str) -> String,
     pub search: &'static str,
     pub no_results: &'static str,
     pub you: &'static str,
@@ -156,6 +160,10 @@ static UZ_LATN: Texts = Texts {
     connecting: "Ulanmoqda…",
     loading: "Yuklanmoqda…",
     no_messages: "Hali xabarlar yo‘q. Birinchi bo‘lib yozing!",
+    delete_chat: "Suhbatni o‘chirish",
+    delete: "O‘chirish",
+    delete_confirm: |name| format!("{name} bilan suhbat va barcha xabarlar o‘chirilsinmi?"),
+    delete_for_both: |name| format!("{name} uchun ham o‘chirish"),
     search: "Qidirish",
     no_results: "Hech narsa topilmadi",
     you: "Siz",
@@ -208,6 +216,10 @@ static UZ_CYRL: Texts = Texts {
     connecting: "Уланмоқда…",
     loading: "Юкланмоқда…",
     no_messages: "Ҳали хабарлар йўқ. Биринчи бўлиб ёзинг!",
+    delete_chat: "Суҳбатни ўчириш",
+    delete: "Ўчириш",
+    delete_confirm: |name| format!("{name} билан суҳбат ва барча хабарлар ўчирилсинми?"),
+    delete_for_both: |name| format!("{name} учун ҳам ўчириш"),
     search: "Қидириш",
     no_results: "Ҳеч нарса топилмади",
     you: "Сиз",
@@ -260,6 +272,10 @@ static RU: Texts = Texts {
     connecting: "Подключение…",
     loading: "Загрузка…",
     no_messages: "Сообщений пока нет. Напишите первым!",
+    delete_chat: "Удалить чат",
+    delete: "Удалить",
+    delete_confirm: |name| format!("Удалить чат с {name} и все сообщения?"),
+    delete_for_both: |name| format!("Также удалить для {name}"),
     search: "Поиск",
     no_results: "Ничего не найдено",
     you: "Вы",
@@ -302,6 +318,8 @@ mod tests {
         for l in Lang::ALL {
             assert!((tr(l).resend_wait)(42).contains("42"));
             assert!((tr(l).demo_hint)("654321").contains("654321"));
+            assert!((tr(l).delete_confirm)("Aziz").contains("Aziz"));
+            assert!((tr(l).delete_for_both)("Aziz").contains("Aziz"));
         }
     }
 }

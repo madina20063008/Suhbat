@@ -56,6 +56,10 @@ CREATE TABLE IF NOT EXISTS chat_members (
     chat_id   INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
     user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     last_read INTEGER NOT NULL DEFAULT 0,
+    -- 'Delete for me': messages up to this id are gone for this user,
+    -- and the chat stays out of their list until a new message arrives.
+    cleared_up_to INTEGER NOT NULL DEFAULT 0,
+    hidden        INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (chat_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS messages (
@@ -88,6 +92,23 @@ fn new_token() -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Brings databases created by older versions up to the current schema.
+fn migrate(conn: &Connection) -> DbResult<()> {
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('chat_members')")?
+        .query_map([], |r| r.get(0))?
+        .collect::<DbResult<_>>()?;
+    for (name, sql) in [
+        ("cleared_up_to", "ALTER TABLE chat_members ADD COLUMN cleared_up_to INTEGER NOT NULL DEFAULT 0"),
+        ("hidden", "ALTER TABLE chat_members ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        if !columns.iter().any(|c| c == name) {
+            conn.execute_batch(sql)?;
+        }
+    }
+    Ok(())
+}
+
 fn user_from_row(r: &rusqlite::Row) -> rusqlite::Result<UserRow> {
     Ok(UserRow { id: r.get(0)?, phone: r.get(1)?, name: r.get(2)? })
 }
@@ -109,6 +130,7 @@ impl Db {
             conn.pragma_update(None, "journal_mode", "WAL")?;
         }
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Db { conn: Mutex::new(conn) })
     }
 
@@ -189,7 +211,14 @@ impl Db {
             )
             .optional()?;
         let id = match existing {
-            Some(id) => id,
+            Some(id) => {
+                // Starting a chat I had deleted for myself brings it back (empty).
+                tx.execute(
+                    "UPDATE chat_members SET hidden = 0 WHERE chat_id = ?1 AND user_id = ?2",
+                    params![id, a],
+                )?;
+                id
+            }
             None => {
                 tx.execute("INSERT INTO chats (created_at) VALUES (?1)", [now_ms()])?;
                 let id = tx.last_insert_rowid();
@@ -238,7 +267,7 @@ impl Db {
             let c = self.conn();
             let mut st = c.prepare(
                 "SELECT m.chat_id FROM chat_members m JOIN chats ch ON ch.id = m.chat_id
-                 WHERE m.user_id = ?1
+                 WHERE m.user_id = ?1 AND m.hidden = 0
                  ORDER BY COALESCE((SELECT MAX(sent_at) FROM messages WHERE chat_id = m.chat_id),
                                    ch.created_at) DESC",
             )?;
@@ -262,19 +291,19 @@ impl Db {
         let Some(peer_id) = self.chat_peer(chat_id, user_id)? else { return Ok(None) };
         let Some(peer) = self.user(peer_id)? else { return Ok(None) };
         let c = self.conn();
+        let (my_last_read, cleared): (i64, i64) = c.query_row(
+            "SELECT last_read, cleared_up_to FROM chat_members WHERE chat_id = ?1 AND user_id = ?2",
+            params![chat_id, user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         let last_message = c
             .query_row(
                 "SELECT id, chat_id, sender_id, text, sent_at FROM messages
-                 WHERE chat_id = ?1 ORDER BY id DESC LIMIT 1",
-                [chat_id],
+                 WHERE chat_id = ?1 AND id > ?2 ORDER BY id DESC LIMIT 1",
+                params![chat_id, cleared],
                 message_from_row,
             )
             .optional()?;
-        let my_last_read: i64 = c.query_row(
-            "SELECT last_read FROM chat_members WHERE chat_id = ?1 AND user_id = ?2",
-            params![chat_id, user_id],
-            |r| r.get(0),
-        )?;
         let peer_last_read: i64 = c.query_row(
             "SELECT last_read FROM chat_members WHERE chat_id = ?1 AND user_id = ?2",
             params![chat_id, peer_id],
@@ -282,7 +311,7 @@ impl Db {
         )?;
         let unread: u32 = c.query_row(
             "SELECT COUNT(*) FROM messages WHERE chat_id = ?1 AND sender_id = ?2 AND id > ?3",
-            params![chat_id, peer_id, my_last_read],
+            params![chat_id, peer_id, my_last_read.max(cleared)],
             |r| r.get(0),
         )?;
         Ok(Some(ChatSummary {
@@ -296,15 +325,18 @@ impl Db {
 
     // ── Messages ──
 
-    /// The latest `limit` messages of a chat, oldest first.
-    pub fn messages(&self, chat_id: i64, limit: u32) -> DbResult<Vec<Message>> {
+    /// The latest `limit` messages of a chat that `user_id` can see, oldest first.
+    pub fn messages(&self, chat_id: i64, user_id: i64, limit: u32) -> DbResult<Vec<Message>> {
         let c = self.conn();
         let mut st = c.prepare(
             "SELECT id, chat_id, sender_id, text, sent_at FROM
-               (SELECT * FROM messages WHERE chat_id = ?1 ORDER BY id DESC LIMIT ?2)
+               (SELECT * FROM messages
+                WHERE chat_id = ?1 AND id > (SELECT cleared_up_to FROM chat_members
+                                             WHERE chat_id = ?1 AND user_id = ?3)
+                ORDER BY id DESC LIMIT ?2)
              ORDER BY id ASC",
         )?;
-        st.query_map(params![chat_id, limit], message_from_row)?.collect()
+        st.query_map(params![chat_id, limit, user_id], message_from_row)?.collect()
     }
 
     pub fn add_message(&self, chat_id: i64, sender_id: i64, text: &str) -> DbResult<Message> {
@@ -315,12 +347,37 @@ impl Db {
             params![chat_id, sender_id, text, sent_at],
         )?;
         let id = c.last_insert_rowid();
+        // A new message brings the chat back for anyone who deleted it for themselves.
+        c.execute("UPDATE chat_members SET hidden = 0 WHERE chat_id = ?1", [chat_id])?;
         // Your own message counts as read by you.
         c.execute(
             "UPDATE chat_members SET last_read = ?1 WHERE chat_id = ?2 AND user_id = ?3",
             params![id, chat_id, sender_id],
         )?;
         Ok(Message { id, chat_id, sender_id, text: text.to_string(), sent_at })
+    }
+
+    /// "Delete for me": hides the chat and its current messages from `user_id` only.
+    pub fn clear_for_user(&self, chat_id: i64, user_id: i64) -> DbResult<()> {
+        let c = self.conn();
+        let max_id: i64 = c.query_row(
+            "SELECT COALESCE(MAX(id), 0) FROM messages WHERE chat_id = ?1",
+            [chat_id],
+            |r| r.get(0),
+        )?;
+        c.execute(
+            "UPDATE chat_members
+             SET cleared_up_to = ?1, last_read = MAX(last_read, ?1), hidden = 1
+             WHERE chat_id = ?2 AND user_id = ?3",
+            params![max_id, chat_id, user_id],
+        )?;
+        Ok(())
+    }
+
+    /// "Delete for everyone": removes the chat and all its messages.
+    pub fn delete_chat(&self, chat_id: i64) -> DbResult<()> {
+        self.conn().execute("DELETE FROM chats WHERE id = ?1", [chat_id])?;
+        Ok(())
     }
 
     /// Marks everything in the chat as read by `user_id`; returns the new last-read id.
@@ -434,7 +491,84 @@ mod tests {
         for i in 0..5 {
             db.add_message(chat, a, &i.to_string()).unwrap();
         }
-        let texts: Vec<String> = db.messages(chat, 3).unwrap().into_iter().map(|m| m.text).collect();
+        let texts: Vec<String> = db.messages(chat, a, 3).unwrap().into_iter().map(|m| m.text).collect();
         assert_eq!(texts, vec!["2", "3", "4"]);
+    }
+
+    #[test]
+    fn delete_for_me_hides_until_a_new_message() {
+        let (db, a, b) = db_with_two_users();
+        let chat = db.direct_chat(a, b).unwrap();
+        db.add_message(chat, b, "eski").unwrap();
+        db.clear_for_user(chat, a).unwrap();
+
+        // Gone for A, untouched for B.
+        assert!(db.chat_summaries(a, |_| false).unwrap().is_empty());
+        assert!(db.messages(chat, a, 50).unwrap().is_empty());
+        assert_eq!(db.messages(chat, b, 50).unwrap().len(), 1);
+        assert_eq!(db.chat_summaries(b, |_| false).unwrap().len(), 1);
+
+        // A new message brings it back for A, with only the new history.
+        db.add_message(chat, b, "yangi").unwrap();
+        let s = db.chat_summaries(a, |_| false).unwrap();
+        assert_eq!(s.len(), 1);
+        assert_eq!(s[0].unread, 1);
+        let texts: Vec<String> = db.messages(chat, a, 50).unwrap().into_iter().map(|m| m.text).collect();
+        assert_eq!(texts, vec!["yangi"]);
+    }
+
+    #[test]
+    fn starting_a_deleted_chat_again_shows_it_empty() {
+        let (db, a, b) = db_with_two_users();
+        let chat = db.direct_chat(a, b).unwrap();
+        db.add_message(chat, a, "salom").unwrap();
+        db.clear_for_user(chat, a).unwrap();
+        assert_eq!(db.direct_chat(a, b).unwrap(), chat);
+        let s = db.chat_summary(chat, a, |_| false).unwrap().unwrap();
+        assert!(s.last_message.is_none());
+        assert_eq!(db.chat_summaries(a, |_| false).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn delete_for_everyone_removes_chat_and_messages() {
+        let (db, a, b) = db_with_two_users();
+        let chat = db.direct_chat(a, b).unwrap();
+        db.add_message(chat, a, "salom").unwrap();
+        db.delete_chat(chat).unwrap();
+        assert!(db.chat_summaries(a, |_| false).unwrap().is_empty());
+        assert!(db.chat_summaries(b, |_| false).unwrap().is_empty());
+        assert_eq!(db.chat_peer(chat, a).unwrap(), None);
+        let left: i64 = db.conn().query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn old_databases_are_migrated() {
+        let path = std::env::temp_dir().join(format!("suhbat-migrate-{}.db", std::process::id()));
+        let path = path.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        {
+            let c = Connection::open(path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE chat_members (chat_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+                 last_read INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat_id, user_id));",
+            )
+            .unwrap();
+        }
+        let db = Db::open(path).unwrap();
+        let n: i64 = db
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('chat_members')
+                 WHERE name IN ('cleared_up_to', 'hidden')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(n, 2);
+        drop(db);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{path}{suffix}"));
+        }
     }
 }
