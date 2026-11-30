@@ -2,11 +2,9 @@
 # Builds the Suhbat website on Vercel (after scripts/vercel-install.sh).
 set -euo pipefail
 
-if [ -z "${SUHBAT_API:-}" ]; then
-  echo "Error: set the SUHBAT_API environment variable in Vercel to the server address," >&2
-  echo "for example https://suhbat-api.onrender.com" >&2
-  exit 1
-fi
+# Server address the website talks to. Set SUHBAT_API in Vercel's project
+# settings to point at a different server.
+export SUHBAT_API="${SUHBAT_API:-https://suhbat-api.onrender.com}"
 
 . "$PWD/.vercel-tools/env"
 cd frontend

@@ -122,7 +122,7 @@ The website and the server are hosted separately:
 | Server (WebSockets + SQLite) | Render | `Dockerfile`, `render.yaml` |
 
 1. **Render:** New → Blueprint → pick this repository. Render builds the `Dockerfile` and gives the server an address such as `https://suhbat-api.onrender.com`.
-2. **Vercel:** import this repository and add the environment variable `SUHBAT_API` with that address. The build script installs Rust and Trunk, then builds the site with the server address baked in.
+2. **Vercel:** import this repository with the **Other** preset. The build script installs Trunk, then builds the site with the server address baked in (`SUHBAT_API`, defaulting to `https://suhbat-api.onrender.com`).
 
 On Render's free plan the server sleeps after 15 minutes without visitors (the first request then takes about a minute), and the database starts empty after each restart.
 
